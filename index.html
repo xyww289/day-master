@@ -734,6 +734,7 @@ span.seat{cursor:default}
 .lrow p{font-size:14.5px;margin-top:2px}
 .lrow.now b{color:var(--accent)}
 .chap .ttop b{font-size:15px}
+.sexpick{margin:12px 0 4px}
 </style>
 
 <style>
@@ -747,25 +748,26 @@ span.seat{cursor:default}
 #gate input:focus{outline:2px solid #1E1C22;outline-offset:1px}
 #gate button{font:inherit;font-size:17px;font-weight:600;padding:15px;border-radius:999px;border:0;background:#26232B;color:#fff;cursor:pointer}
 #gate button.ghost{background:transparent;color:#26232B;border:1.5px solid #26232B}
+#gate button.plain{background:transparent;color:#5A5560;font-weight:500;font-size:15px;padding:8px;text-decoration:underline}
 #gate button[disabled]{opacity:.55}
 #gate .msg{min-height:22px;font-size:14px;color:#B3261E}
-#gate .glang{display:flex;gap:6px;justify-content:flex-end}
-#gate .glang button{padding:6px 12px;font-size:13px;background:transparent;color:#26232B;border:1.5px solid #D9CFBF}
-#gate .glang button[aria-pressed="true"]{background:#26232B;color:#fff;border-color:#26232B}
 .acctrow button{font:inherit;font-size:14px;padding:6px 14px;border-radius:999px;border:1.5px solid currentColor;background:transparent;color:inherit;cursor:pointer}
+#haveAcct{display:block;margin:14px auto 0;font:inherit;font-size:15px;background:transparent;border:0;color:inherit;text-decoration:underline;cursor:pointer;padding:8px}
+#acctCard h2{margin:0 0 6px}
+#acctCard p{margin:0 0 12px}
+#acctCard[hidden],#haveAcct[hidden]{display:none}
 </style>
 </head>
 <body>
 <div id="gate" hidden>
   <form id="gateForm" novalidate>
-    <div class="glang"><button type="button" data-g="en">EN</button><button type="button" data-g="zh">中文</button><button type="button" data-g="es">ES</button></div>
     <h2 id="gTitle"></h2>
     <p id="gLead"></p>
-    <label><span id="gFirstL"></span><input id="gFirst" autocomplete="given-name" maxlength="30" required></label>
-    <label><span id="gLastL"></span><input id="gLast" autocomplete="family-name" maxlength="30" required></label>
+    <label><span id="gUserL"></span><input id="gUser" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="40" required></label>
     <div class="msg" id="gMsg" role="status" aria-live="polite"></div>
     <button type="submit" id="gGo"></button>
-    <button type="button" class="ghost" id="gNew" hidden></button>
+    <button type="button" class="ghost" id="gAlt" hidden></button>
+    <button type="button" class="plain" id="gClose"></button>
   </form>
 </div>
 
@@ -816,7 +818,9 @@ span.seat{cursor:default}
           <label class="sel" id="w-da"><select id="da" required></select></label>
           <label class="sel" id="w-yr"><select id="yr" required></select></label>
         </div>
+        <div class="seg sexpick" id="sexPick" role="group"></div>
         <p class="err" id="errDate" data-i18n="errDate" hidden></p>
+        <p class="err" id="errSex" hidden></p>
         <button class="primary" type="submit" data-i18n="next"></button>
       </form>
     </section>
@@ -919,49 +923,26 @@ span.seat{cursor:default}
 
 
 <script>
-/* Name accounts for the standalone site: first + last name is the whole login.
-   Saved people live in one row per name, reached only through three database functions. */
+/* Username accounts for the standalone site. A username is the whole login.
+   Saved people live in one row per username, reached only through three database functions. */
 (function(){
   const URL="https://auifbqhzcxnmfnczaeqt.supabase.co", KEY="sb_publishable_njxLv58-a3mzl_j2eYVPOQ_h5cISJ2d";
-  const TX={
-    en:{title:"Enter your name",lead:"Your name is your account. Use the same name next time to get your saved charts back.",first:"First name",last:"Last name",go:"Continue",need:"Please fill in both names.",fail:"Can't reach the server. Check your connection and try again.",miss:"No account under this name yet.",make:"Create it",busy:"Checking…",as:"Signed in as",out:"Sign out"},
-    zh:{title:"输入你的名字",lead:"名字就是你的账号。下次输入同样的名字，就能找回保存的命盘。",first:"名 (First name)",last:"姓 (Last name)",go:"进入",need:"名和姓都要填。",fail:"连不上服务器，请检查网络后再试。",miss:"还没有这个名字的账号。",make:"创建新账号",busy:"正在查找…",as:"当前账号",out:"退出"},
-    es:{title:"Escribe tu nombre",lead:"Tu nombre es tu cuenta. Usa el mismo nombre la próxima vez para recuperar tus cartas.",first:"Nombre",last:"Apellido",go:"Continuar",need:"Completa nombre y apellido.",fail:"No se puede conectar con el servidor. Inténtalo de nuevo.",miss:"Aún no hay una cuenta con este nombre.",make:"Crearla",busy:"Buscando…",as:"Sesión de",out:"Salir"}};
   const rpc=async(fn,body)=>{ let r;
     try{ r=await fetch(URL+"/rest/v1/rpc/"+fn,{method:"POST",headers:{apikey:KEY,Authorization:"Bearer "+KEY,"Content-Type":"application/json"},body:JSON.stringify(body)}); }
     catch(e){ const x=new Error("offline"); x.code="unavailable"; throw x; }
     if(!r.ok){ const x=new Error("rpc "+r.status); x.code=(r.status>=500||r.status===429)?"unavailable":"failed"; throw x; }
     return r.json(); };
-  let name=null; try{ name=localStorage.getItem("acctName")||null; }catch(e){}
+  let name=null, known=false; try{ name=localStorage.getItem("acctName")||null; }catch(e){}
   const KEYS=["charts","chartsTs","chartsGone","seeded","relSel"];
   const wipe=()=>{ try{ KEYS.forEach(k=>localStorage.removeItem(k)); }catch(e){} };
-  const db=name?{doc:()=>({get:async()=>{ const d=await rpc("dm_load",{p_name:name}); return {exists:d!==null,data:()=>d}; }, set:async(d)=>{ await rpc("dm_save",{p_name:name,p_data:d}); }})}:null;
-  const user=name?{id:async()=>"acct"}:null;
-  window.claude={use:async n=>n==="db"?db:n==="user"?user:null};
-  window.DM_ACCT={name:name,
-    signOut(){ wipe(); try{ localStorage.removeItem("acctName"); }catch(e){} location.reload(); },
-    row(l){ const t=TX[l]||TX.en, d=document.createElement("div"), s=document.createElement("span"), b=document.createElement("button");
-      d.className="langrow acctrow"; s.textContent=t.as+": "+(name||""); b.type="button"; b.textContent=t.out; b.addEventListener("click",()=>window.DM_ACCT.signOut()); d.append(s,b); return d; }};
-  if(name) return;
-  const start=()=>{
-    const g=document.getElementById("gate"), $=id=>document.getElementById(id); let gl="en";
-    try{ const s=localStorage.getItem("lang"); if(s&&TX[s]) gl=s; else{ const n=(navigator.language||"en").toLowerCase(); gl=n.indexOf("zh")===0?"zh":n.indexOf("es")===0?"es":"en"; } }catch(e){}
-    const paint=()=>{ const t=TX[gl]; $("gTitle").textContent=t.title; $("gLead").textContent=t.lead; $("gFirstL").textContent=t.first; $("gLastL").textContent=t.last; $("gGo").textContent=t.go; $("gNew").textContent=t.make;
-      g.querySelectorAll("[data-g]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.g===gl))); document.documentElement.lang=gl==="zh"?"zh-CN":gl; };
-    g.querySelectorAll("[data-g]").forEach(b=>b.addEventListener("click",()=>{ gl=b.dataset.g; try{ localStorage.setItem("lang",gl); }catch(e){} $("gMsg").textContent=""; $("gNew").hidden=true; paint(); }));
-    const full=()=>{ const a=$("gFirst").value.trim().replace(/\s+/g," "), b=$("gLast").value.trim().replace(/\s+/g," "); return (a&&b)?a+" "+b:""; };
-    const enter=n=>{ wipe(); try{ localStorage.setItem("acctName",n); }catch(e){} location.reload(); };
-    ["gFirst","gLast"].forEach(id=>$(id).addEventListener("input",()=>{ $("gNew").hidden=true; $("gMsg").textContent=""; }));
-    $("gateForm").addEventListener("submit",async e=>{ e.preventDefault(); const t=TX[gl], n=full(); $("gNew").hidden=true;
-      if(!n){ $("gMsg").textContent=t.need; return; }
-      $("gGo").disabled=true; $("gMsg").textContent=t.busy;
-      try{ const ok=await rpc("dm_exists",{p_name:n}); if(ok===true) return enter(n); $("gMsg").textContent=t.miss; $("gNew").hidden=false; }
-      catch(x){ $("gMsg").textContent=t.fail; }
-      $("gGo").disabled=false; });
-    $("gNew").addEventListener("click",()=>{ const n=full(); if(n) enter(n); });
-    paint(); g.hidden=false; $("gFirst").focus();
-  };
-  if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",start); else start();
+  // An account row is only written once there is at least one saved person, so abandoned sign-ups leave nothing behind.
+  const db={doc:()=>({get:async()=>{ const d=await rpc("dm_load",{p_name:name}); known=d!==null; return {exists:known,data:()=>d}; },
+    set:async(d)=>{ if(!known&&!(d&&Array.isArray(d.list)&&d.list.length)) return; await rpc("dm_save",{p_name:name,p_data:d}); known=true; }})};
+  const user={id:async()=>"acct"};
+  window.claude={use:async n=>!name?null:n==="db"?db:n==="user"?user:null};
+  window.DM_ACCT={get name(){ return name; }, rpc:rpc,
+    signIn(n){ name=n; known=false; try{ localStorage.setItem("acctName",n); }catch(e){} },
+    signOut(){ wipe(); try{ localStorage.removeItem("acctName"); }catch(e){} location.reload(); }};
 })();
 </script>
 <script>
@@ -2897,11 +2878,11 @@ function openPeople(){
       row.textContent=""; row.appendChild(fm); inp.focus(); inp.select(); });
     row.append(o,ed,del); list.appendChild(row); });
   const add=node("button","primary quiet",t.addPerson); add.type="button";
-  add.addEventListener("click",()=>{ sh.hidden=true; state.pid=null; $("saveName").value=""; go("date",$("who")); });
+  add.addEventListener("click",()=>{ sh.hidden=true; state.pid=null; state.sex=null; $("saveName").value=""; go("date",$("who")); });
   const x=node("button","primary closeBtn",t.closeLbl); x.type="button";
   const lr=node("div","langrow"), ls=node("div","lang"); lr.append(node("span",null,t.story.dz.lang),ls);
   [["en","EN"],["zh","中文"],["es","ES"]].forEach(o=>{ const b=node("button",null,o[1]); b.type="button"; b.setAttribute("aria-pressed",String(lang===o[0])); b.addEventListener("click",()=>{ setLang(o[0]); openPeople(); }); ls.appendChild(b); });
-  card.append(list,add,lr); if(window.DM_ACCT&&window.DM_ACCT.name) card.appendChild(window.DM_ACCT.row(lang)); card.appendChild(x); sh.hidden=false; x.focus();
+  card.append(list,add,lr,acctRow(),x); sh.hidden=false; x.focus();
 }
 function recast(){ compute(); setWorld(worldFor("full")); renderFull(); }
 function buildCities(){
@@ -3746,7 +3727,7 @@ function renderFull(play){
   const tabs=$("tabs"), body=$("fullBody"), mw=$("matchWrap"); tabs.textContent=""; body.textContent=""; tabs.hidden=state.mode!=="pro"; mw.hidden=cur!=="match"; $("methodBox").textContent="";
   if(cur==="match"){ if(!state.pair||state.pair.length<2){ const o=charts.find(c=>c.id!==state.pid); state.pair=o&&state.pid?[state.pid,o.id]:charts.slice(0,2).map(c=>c.id); }
     renderMatch(play!==false);
-    if(charts.length<2){ const add=node("button","primary",t.addPerson); add.type="button"; add.addEventListener("click",()=>{ state.pid=null; $("saveName").value=""; go("date",add); }); $("matchBody").appendChild(add); }
+    if(charts.length<2){ const add=node("button","primary",t.addPerson); add.type="button"; add.addEventListener("click",()=>{ state.pid=null; state.sex=null; $("saveName").value=""; go("date",add); }); $("matchBody").appendChild(add); }
     return; }
   if(cur==="now") return dayPanel(body,A,t,f,S,Z,zh);
   if(cur==="learn") return learnPanel(body,A,t,f,S,Z,zh);
@@ -3770,14 +3751,14 @@ document.querySelectorAll(".strip").forEach(s=>s.addEventListener("click",()=>{
   cyc=ORDER.indexOf(s.dataset.el); startCycle();
 }));
 $("back").addEventListener("click",e=>{ let to=BACK[state.step]; if(to==="welcome"&&charts.length){ const c=charts.find(x=>x.id===state.home)||charts[0]; pickPerson(c,e.currentTarget); return; } if(to) go(to,e.currentTarget); });
-$("begin").addEventListener("click",e=>{ state.pid=null; $("saveName").value=""; go("date",e.currentTarget); });
+$("begin").addEventListener("click",e=>{ state.pid=null; state.sex=null; $("saveName").value=""; go("date",e.currentTarget); });
 $("who").addEventListener("click",openPeople);
 $("shareType").addEventListener("click",()=>{ if(state.res) typePoster(state.res.si); });
 $("poster").addEventListener("click",e=>{ if(e.target===$("poster")||e.target===$("posterClose")) $("poster").hidden=true; });
 $("f-save").addEventListener("submit",e=>{ e.preventDefault(); saveChart(); });
 $("f-date").addEventListener("submit",e=>{
   e.preventDefault();
-  const ok=validDate(); $("errDate").hidden=ok; if(ok) go("time",e.currentTarget.querySelector(".primary"));
+  const ok=validDate(), okS=state.sex!==null; $("errDate").hidden=ok; $("errSex").hidden=okS; if(ok&&okS) go("time",e.currentTarget.querySelector(".primary"));
 });
 $("f-time").addEventListener("submit",e=>{
   e.preventDefault();
@@ -3805,6 +3786,58 @@ applyLang(); resize();
 if(charts.length){ const c=charts[0]; state.mode="now"; openChart(c,null,"now","full"); } else show("welcome");
 if(reduce) draw(0); else requestAnimationFrame(loop);
 startCloud(0);
+
+/* ---------- Sex is asked together with the birth date: the ten-year cycles and love matches depend on it ---------- */
+const SEXL={en:["Female","Male","Choose one. It sets the direction of the ten-year cycles."],zh:["女","男","请选一个，排大运要用到。"],es:["Mujer","Hombre","Elige una opción: define el sentido de los ciclos de diez años."]};
+function renderSexPick(){ const w=$("sexPick"), L=SEXL[lang]||SEXL.en; w.textContent=""; w.setAttribute("aria-label",L[0]+" / "+L[1]);
+  [[false,L[0]],[true,L[1]]].forEach(o=>{ const b=node("button",null,o[1]); b.type="button"; b.setAttribute("aria-pressed",String(state.sex===o[0]));
+    b.addEventListener("click",()=>{ state.sex=o[0]; $("errSex").hidden=true; renderSexPick(); }); w.appendChild(b); });
+  $("errSex").textContent=L[2]; }
+{ const g0=go; go=function(step,from){ if(step==="date") renderSexPick(); return g0(step,from); };
+  const a0=applyLang; applyLang=function(){ a0(); renderSexPick(); }; renderSexPick(); }
+
+/* ---------- Standalone site: username accounts. Visitors take the quiz first and are asked for a username only when there is something to save. ---------- */
+const ACX={
+  en:{have:"I already have an account",saveT:"Pick a username",saveL:"It saves your chart. Type the same username on any device to get it back.",logT:"Enter your username",logL:"Your saved charts load right away.",user:"Username",go:"Continue",close:"Not now",short:"Use at least 2 characters.",fail:"Can't reach the server. Check your connection and try again.",taken:"This username is already in use. Pick another one.",mine:"It's mine, sign me in",miss:"No account with this username.",make:"Create it",busy:"Checking…",as:"Account",out:"Sign out",cardT:"Save your chart",cardL:"Pick a username so your chart is here next time, on any device.",cardB:"Save my chart",keep:"Save to an account"},
+  zh:{have:"我已经有账号",saveT:"取一个用户名",saveL:"用它保存你的命盘。以后在任何设备输入同一个用户名，就能找回。",logT:"输入你的用户名",logL:"保存过的命盘会马上出现。",user:"用户名",go:"继续",close:"先不用",short:"至少 2 个字符。",fail:"连不上服务器，请检查网络后再试。",taken:"这个用户名已经有人用了，换一个吧。",mine:"这是我的账号，登录",miss:"没有这个用户名。",make:"用它创建新账号",busy:"正在查找…",as:"账号",out:"退出",cardT:"保存你的命盘",cardL:"取一个用户名，下次打开、换设备都还在。",cardB:"保存我的命盘",keep:"保存到账号"},
+  es:{have:"Ya tengo una cuenta",saveT:"Elige un nombre de usuario",saveL:"Guarda tu carta. Escribe el mismo usuario en cualquier dispositivo para recuperarla.",logT:"Escribe tu usuario",logL:"Tus cartas guardadas aparecen al instante.",user:"Usuario",go:"Continuar",close:"Ahora no",short:"Usa al menos 2 caracteres.",fail:"No se puede conectar con el servidor. Inténtalo de nuevo.",taken:"Este usuario ya está en uso. Elige otro.",mine:"Es mío, entrar",miss:"No hay ninguna cuenta con este usuario.",make:"Crearla",busy:"Buscando…",as:"Cuenta",out:"Salir",cardT:"Guarda tu carta",cardL:"Elige un usuario para tenerla la próxima vez, en cualquier dispositivo.",cardB:"Guardar mi carta",keep:"Guardar en una cuenta"}};
+const acx=()=>ACX[lang]||ACX.en;
+let gateMode="login";
+function gateOpen(mode){ gateMode=mode; const t=acx(), g=$("gate"); $("gTitle").textContent=mode==="save"?t.saveT:t.logT; $("gLead").textContent=mode==="save"?t.saveL:t.logL;
+  $("gUserL").textContent=t.user; $("gGo").textContent=t.go; $("gClose").textContent=t.close; $("gMsg").textContent=""; $("gAlt").hidden=true; $("gGo").disabled=false; $("sheet").hidden=true; g.hidden=false; $("gUser").focus(); }
+function gateName(){ return $("gUser").value.trim().replace(/\s+/g," "); }
+function gateEnter(n,creating){
+  window.DM_ACCT.signIn(n); $("gate").hidden=true;
+  const own=charts[0]; if(creating&&own&&[T.en.me,T.zh.me,T.es.me].indexOf(own.name)>=0){ own.name=n.slice(0,24); if(state.pid===own.id) $("saveName").value=own.name; chartsTs=Date.now(); storeLocal(); }
+  acctPaint(); renderWho(); startCloud(0); }
+function acctPaint(){ const t=acx(), on=!!window.DM_ACCT.name, own=charts.length>0&&state.pid===charts[0].id;
+  $("haveAcct").hidden=on||charts.length>0; $("haveAcct").textContent=t.have;
+  $("f-save").hidden=own; $("acctCard").hidden=on||!own;
+  $("acctT").textContent=t.cardT; $("acctL").textContent=t.cardL; $("acctB").textContent=t.cardB; }
+function acctRow(){ const t=acx(), d=node("div","langrow acctrow"), b=node("button"); b.type="button";
+  if(window.DM_ACCT.name){ d.appendChild(node("span",null,t.as+": "+window.DM_ACCT.name)); b.textContent=t.out; b.addEventListener("click",()=>window.DM_ACCT.signOut()); }
+  else{ d.appendChild(node("span",null,t.as)); b.textContent=charts.length?t.keep:t.have; b.addEventListener("click",()=>gateOpen(charts.length?"save":"login")); }
+  d.appendChild(b); return d; }
+{ const hv=node("button"); hv.type="button"; hv.id="haveAcct"; hv.addEventListener("click",()=>gateOpen("login")); $("begin").insertAdjacentElement("afterend",hv);
+  const card=document.createElement("div"); card.className="card savebox"; card.id="acctCard"; card.hidden=true;
+  const h2=node("h2"), p=node("p","note"), bt=node("button","primary"); h2.id="acctT"; p.id="acctL"; bt.id="acctB"; bt.type="button"; bt.addEventListener("click",()=>gateOpen("save")); card.append(h2,p,bt);
+  $("f-save").insertAdjacentElement("afterend",card);
+  $("gUser").addEventListener("input",()=>{ $("gAlt").hidden=true; $("gMsg").textContent=""; });
+  $("gClose").addEventListener("click",()=>{ $("gate").hidden=true; });
+  $("gateForm").addEventListener("submit",async e=>{ e.preventDefault(); const t=acx(), n=gateName(); $("gAlt").hidden=true;
+    if(n.length<2){ $("gMsg").textContent=t.short; return; }
+    $("gGo").disabled=true; $("gMsg").textContent=t.busy; let ok;
+    try{ ok=await window.DM_ACCT.rpc("dm_exists",{p_name:n}); }catch(x){ $("gMsg").textContent=t.fail; $("gGo").disabled=false; return; }
+    $("gGo").disabled=false;
+    if(gateMode==="save"){ if(ok===true){ $("gMsg").textContent=t.taken; $("gAlt").textContent=t.mine; $("gAlt").hidden=false; $("gAlt").onclick=()=>gateEnter(n,false); } else gateEnter(n,true); }
+    else{ if(ok===true) gateEnter(n,false); else{ $("gMsg").textContent=t.miss; $("gAlt").textContent=t.make; $("gAlt").hidden=false; $("gAlt").onclick=()=>gateEnter(n,true); } } });
+  // Keep the account pieces in step with the rest of the page
+  const r0=renderSave; renderSave=function(){ const first=!charts.length&&!state.pid&&!!state.res; r0();
+    if(first&&window.DM_ACCT.name&&charts.length===1&&[T.en.me,T.zh.me,T.es.me].indexOf(charts[0].name)>=0){ charts[0].name=window.DM_ACCT.name.slice(0,24); $("saveName").value=charts[0].name; keepCharts(); renderWho(); }
+    acctPaint(); };
+  const g1=go; go=function(step,from){ const r=g1(step,from); acctPaint(); return r; };
+  const a1=applyLang; applyLang=function(){ a1(); acctPaint(); };
+  acctPaint(); }
 </script>
 </body>
 </html>
